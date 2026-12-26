@@ -74,4 +74,15 @@ class BatchingTest {
 
         assertThat(result).containsExactly(300, 200, 0, 400);
     }
+
+    @TestFactory
+    Stream<DynamicTest> shouldProcessNullsWhenFewerElementsThanParallelism() {
+        return allBatching()
+          .map(c -> DynamicTest.dynamicTest(c.name(), () -> {
+              var result = Stream.of(1, null)
+                .collect(c.factory().collector(i -> i == null ? 0 : i, 4));
+
+              assertThat(result).containsExactlyInAnyOrder(1, 0);
+          }));
+    }
 }

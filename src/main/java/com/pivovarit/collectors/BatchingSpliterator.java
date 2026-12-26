@@ -16,6 +16,7 @@
 package com.pivovarit.collectors;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Spliterator;
@@ -65,7 +66,7 @@ final class BatchingSpliterator<T> implements Spliterator<List<T>> {
     private static <T> Stream<List<T>> asSingletonListStream(List<T> list) {
         Stream.Builder<List<T>> acc = Stream.builder();
         for (T t : list) {
-            acc.add(List.of(t));
+            acc.add(Collections.singletonList(t));
         }
         return acc.build();
     }
