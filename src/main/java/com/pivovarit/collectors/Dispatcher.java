@@ -97,24 +97,11 @@ final class Dispatcher<T> {
                                     abort(e);
                                     return;
                                 }
+                                var dispatchedTask = new DispatchedTask(task);
                                 try {
-                                    retry(() -> executor.execute(() -> {
-                                        try {
-                                            task.run();
-                                        } finally {
-                                            if (task.isCancelled()) {
-                                                Thread.interrupted();
-                                            }
-                                            if (limiter != null) {
-                                                limiter.release();
-                                            }
-                                        }
-                                    }));
+                                    retry(() -> executor.execute(dispatchedTask));
                                 } catch (RejectedExecutionException e) {
-                                    if (limiter != null) {
-                                        limiter.release();
-                                    }
-
+                                    dispatchedTask.abort(e);
                                     throw e;
                                 }
                             }
@@ -208,6 +195,37 @@ final class Dispatcher<T> {
         } catch (RejectedExecutionException e) {
             Thread.onSpinWait();
             runnable.run();
+        }
+    }
+
+    private final class DispatchedTask extends AbortableTask {
+
+        private final FutureTask<?> task;
+
+        private DispatchedTask(FutureTask<?> task) {
+            this.task = task;
+        }
+
+        @Override
+        void onRun() {
+            try {
+                task.run();
+            } finally {
+                if (task.isCancelled()) {
+                    Thread.interrupted();
+                }
+                if (limiter != null) {
+                    limiter.release();
+                }
+            }
+        }
+
+        @Override
+        void onAbort(Throwable e) {
+            Dispatcher.this.abort(e);
+            if (limiter != null) {
+                limiter.release();
+            }
         }
     }
 

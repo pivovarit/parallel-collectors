@@ -68,7 +68,17 @@ record AsyncCollector<T, R, RR>(
                 }
             });
             try {
-                executor.execute(task);
+                executor.execute(new AbortableTask() {
+                    @Override
+                    void onRun() {
+                        task.run();
+                    }
+
+                    @Override
+                    void onAbort(Throwable e) {
+                        future.completeExceptionally(e);
+                    }
+                });
             } catch (Exception e) {
                 return CompletableFuture.failedFuture(e);
             }
