@@ -17,15 +17,27 @@ package com.pivovarit.collectors.test;
 
 import com.pivovarit.collectors.ParallelCollectors;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static java.util.stream.Collectors.toList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
 class TaskDecoratorTest {
+
+    private static final Executor SILENT = task -> Thread.ofVirtual()
+      .uncaughtExceptionHandler((t, e) -> {})
+      .start(task);
 
     @Test
     void shouldInterceptTasksViaDecoratorOnCollecting() {
@@ -156,5 +168,51 @@ class TaskDecoratorTest {
         assertThat(result).containsExactlyInAnyOrder(1, 2, 3);
         assertThat(executorDecoratorInvoked.get()).isEqualTo(3);
         assertThat(taskDecoratorInvoked.get()).isEqualTo(3);
+    }
+
+    @TestFactory
+    Stream<DynamicTest> shouldFailWhenDecoratedTaskThrowsBeforeRunningTask() {
+        UnaryOperator<Runnable> failing = task -> () -> {
+            throw new IllegalStateException("boom");
+        };
+
+        return Stream.of(
+          failingCollector("parallel()", s -> s.collect(ParallelCollectors.parallel(i -> i, c -> c.executor(SILENT).taskDecorator(failing), toList())).join()),
+          failingCollector("parallel() [parallelism(1)]", s -> s.collect(ParallelCollectors.parallel(i -> i, c -> c.executor(SILENT).taskDecorator(failing).parallelism(1), toList())).join()),
+          failingCollector("parallel() [parallelism(2)]", s -> s.collect(ParallelCollectors.parallel(i -> i, c -> c.executor(SILENT).taskDecorator(failing).parallelism(2), toList())).join()),
+          failingCollector("parallel() [parallelism(2), batching]", s -> s.collect(ParallelCollectors.parallel(i -> i, c -> c.executor(SILENT).taskDecorator(failing).parallelism(2).batching(), toList())).join()),
+          failingCollector("parallelToStream() [parallelism(2)]", s -> s.collect(ParallelCollectors.parallelToStream(i -> i, c -> c.executor(SILENT).taskDecorator(failing).parallelism(2))).toList()),
+          failingCollector("parallelToStream() [ordered, parallelism(2)]", s -> s.collect(ParallelCollectors.parallelToStream(i -> i, c -> c.executor(SILENT).taskDecorator(failing).ordered().parallelism(2))).toList()));
+    }
+
+    @TestFactory
+    Stream<DynamicTest> shouldNotFailWhenDecoratedTaskThrowsAfterRunningTask() {
+        return Stream.of(1, 2)
+          .map(p -> dynamicTest("parallelism(%d)".formatted(p), () -> {
+              var result = Stream.of(1, 2, 3, 4)
+                .collect(ParallelCollectors.parallel(i -> i, c -> c.executor(SILENT).parallelism(p).taskDecorator(task -> () -> {
+                    task.run();
+                    throw new IllegalStateException("boom");
+                }), toList()));
+
+              assertThat(result.get(5, SECONDS)).containsExactly(1, 2, 3, 4);
+          }));
+    }
+
+    private static DynamicTest failingCollector(String name, Function<Stream<Integer>, List<Integer>> collect) {
+        return dynamicTest(name, () -> {
+            var result = new CompletableFuture<List<Integer>>();
+            Thread.ofVirtual().start(() -> {
+                try {
+                    result.complete(collect.apply(Stream.of(1, 2, 3, 4)));
+                } catch (Throwable e) {
+                    result.completeExceptionally(e);
+                }
+            });
+
+            assertThatThrownBy(() -> result.get(5, SECONDS))
+              .hasRootCauseInstanceOf(IllegalStateException.class)
+              .hasRootCauseMessage("boom");
+        });
     }
 }

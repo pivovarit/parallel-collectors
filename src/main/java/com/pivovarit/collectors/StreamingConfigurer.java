@@ -196,6 +196,9 @@ public final class StreamingConfigurer {
      * <p>Unlike {@link #executorDecorator(UnaryOperator)}, which wraps the executor as a whole,
      * this decorator is applied to each task individually and runs on the worker thread.
      *
+     * <p><b>Note:</b> If the decorated task throws before running the original one, the whole operation
+     * fails with that exception.
+     *
      * <p><b>Note:</b> The decorator is ignored at {@code parallelism(1)}, which runs synchronously on the
      * calling thread — see {@link #parallelism(int)}.
      *

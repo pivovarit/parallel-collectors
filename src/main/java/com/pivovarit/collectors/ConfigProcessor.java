@@ -68,7 +68,7 @@ final class ConfigProcessor {
         if (taskDecorator != null) {
             var td = taskDecorator;
             var delegate = resolvedExecutor;
-            resolvedExecutor = r -> delegate.execute(td.apply(r));
+            resolvedExecutor = r -> delegate.execute(decorate(r, td));
         }
 
         return new Config(
@@ -77,6 +77,20 @@ final class ConfigProcessor {
           Objects.requireNonNullElse(parallelism, 0),
           resolvedExecutor,
           timeout);
+    }
+
+    private static Runnable decorate(Runnable task, UnaryOperator<Runnable> decorator) {
+        var decorated = decorator.apply(task);
+        return () -> {
+            try {
+                decorated.run();
+            } catch (Throwable e) {
+                if (task instanceof AbortableTask abortable) {
+                    abortable.abort(e);
+                }
+                throw e;
+            }
+        };
     }
 
     static String toHumanReadableString(Option option) {

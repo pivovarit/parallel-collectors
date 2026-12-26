@@ -115,6 +115,9 @@ public final class CollectingConfigurer {
      * <p>Unlike {@link #executorDecorator(UnaryOperator)}, which wraps the executor as a whole,
      * this decorator is applied to each task individually and runs on the worker thread.
      *
+     * <p><b>Note:</b> If the decorated task throws before running the original one, the whole operation
+     * fails with that exception.
+     *
      * @param decorator a function that wraps each submitted task
      *
      * @return this configurer instance for fluent chaining

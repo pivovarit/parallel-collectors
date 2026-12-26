@@ -98,18 +98,7 @@ final class Dispatcher<T> {
                                     return;
                                 }
                                 try {
-                                    retry(() -> executor.execute(() -> {
-                                        try {
-                                            task.run();
-                                        } finally {
-                                            if (task.isCancelled()) {
-                                                Thread.interrupted();
-                                            }
-                                            if (limiter != null) {
-                                                limiter.release();
-                                            }
-                                        }
-                                    }));
+                                    retry(() -> executor.execute(new DispatchedTask(task)));
                                 } catch (RejectedExecutionException e) {
                                     if (limiter != null) {
                                         limiter.release();
@@ -208,6 +197,42 @@ final class Dispatcher<T> {
         } catch (RejectedExecutionException e) {
             Thread.onSpinWait();
             runnable.run();
+        }
+    }
+
+    private final class DispatchedTask implements AbortableTask {
+
+        private final FutureTask<?> task;
+
+        private volatile boolean started;
+
+        private DispatchedTask(FutureTask<?> task) {
+            this.task = task;
+        }
+
+        @Override
+        public void run() {
+            started = true;
+            try {
+                task.run();
+            } finally {
+                if (task.isCancelled()) {
+                    Thread.interrupted();
+                }
+                if (limiter != null) {
+                    limiter.release();
+                }
+            }
+        }
+
+        @Override
+        public void abort(Throwable e) {
+            if (!started) {
+                Dispatcher.this.abort(e);
+                if (limiter != null) {
+                    limiter.release();
+                }
+            }
         }
     }
 

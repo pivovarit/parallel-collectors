@@ -16,6 +16,7 @@
 package com.pivovarit.collectors;
 
 import java.lang.reflect.Field;
+import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
@@ -228,6 +229,26 @@ class DispatcherTest {
         } finally {
             running.set(false);
         }
+    }
+
+    @Test
+    void shouldTerminateDispatcherWhenDecoratedTaskThrowsBeforeRunningTask() {
+        var config = ConfigProcessor.process(List.of(
+          new ConfigProcessor.Option.ThreadPool(task -> Thread.ofVirtual().uncaughtExceptionHandler((t, e) -> {}).start(task)),
+          new ConfigProcessor.Option.TaskDecorator(task -> () -> {
+              throw new IllegalStateException("boom");
+          })));
+
+        var holder = new AtomicReference<Thread>();
+        var dispatcher = new Dispatcher<Integer>(config.executor(), 1, holder::set);
+        dispatcher.start();
+        dispatcher.submit(() -> 1);
+        dispatcher.submit(() -> 2);
+        dispatcher.stop();
+
+        await().untilAsserted(() -> assertThat(holder.get().isAlive())
+          .as("dispatcher should not wait for a permit that is never released")
+          .isFalse());
     }
 
     @Test
