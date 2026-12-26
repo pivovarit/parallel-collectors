@@ -15,13 +15,30 @@
  */
 package com.pivovarit.collectors;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 /**
  * A task that needs to be told when whatever wraps it fails, since it might have never been run.
+ * It is either run or aborted, whichever comes first, and at most once.
  */
-interface AbortableTask extends Runnable {
+abstract class AbortableTask implements Runnable {
 
-    /**
-     * Has no effect if the task was already run.
-     */
-    void abort(Throwable e);
+    private final AtomicBoolean claimed = new AtomicBoolean();
+
+    abstract void onRun();
+
+    abstract void onAbort(Throwable e);
+
+    @Override
+    public final void run() {
+        if (claimed.compareAndSet(false, true)) {
+            onRun();
+        }
+    }
+
+    final void abort(Throwable e) {
+        if (claimed.compareAndSet(false, true)) {
+            onAbort(e);
+        }
+    }
 }

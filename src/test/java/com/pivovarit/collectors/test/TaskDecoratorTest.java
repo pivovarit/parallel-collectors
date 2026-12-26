@@ -18,6 +18,7 @@ package com.pivovarit.collectors.test;
 import com.pivovarit.collectors.ParallelCollectors;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
@@ -197,6 +198,41 @@ class TaskDecoratorTest {
 
               assertThat(result.get(5, SECONDS)).containsExactly(1, 2, 3, 4);
           }));
+    }
+
+    @TestFactory
+    Stream<DynamicTest> shouldNotFailWhenDecoratedTaskThrowsWhileHandedOffTaskIsRunning() {
+        return Stream.of(1, 2)
+          .map(p -> dynamicTest("parallelism(%d)".formatted(p), () -> {
+              var mapperStarted = new CountDownLatch(1);
+              var decoratorFailed = new CountDownLatch(1);
+              Executor executor = task -> Thread.ofVirtual()
+                .uncaughtExceptionHandler((t, e) -> decoratorFailed.countDown())
+                .start(task);
+
+              var result = Stream.of(42)
+                .collect(ParallelCollectors.parallel(i -> {
+                    mapperStarted.countDown();
+                    awaitLatch(decoratorFailed);
+                    return i;
+                }, c -> c.executor(executor).parallelism(p).taskDecorator(task -> () -> {
+                    Thread.ofVirtual().start(task);
+                    awaitLatch(mapperStarted);
+                    throw new IllegalStateException("boom");
+                }), toList()));
+
+              assertThat(result.get(5, SECONDS)).containsExactly(42);
+          }));
+    }
+
+    private static void awaitLatch(CountDownLatch latch) {
+        try {
+            if (!latch.await(5, SECONDS)) {
+                throw new AssertionError("timed out");
+            }
+        } catch (InterruptedException e) {
+            throw new AssertionError("unexpected interruption", e);
+        }
     }
 
     private static DynamicTest failingCollector(String name, Function<Stream<Integer>, List<Integer>> collect) {

@@ -70,12 +70,12 @@ record AsyncCollector<T, R, RR>(
             try {
                 executor.execute(new AbortableTask() {
                     @Override
-                    public void run() {
+                    void onRun() {
                         task.run();
                     }
 
                     @Override
-                    public void abort(Throwable e) {
+                    void onAbort(Throwable e) {
                         future.completeExceptionally(e);
                     }
                 });

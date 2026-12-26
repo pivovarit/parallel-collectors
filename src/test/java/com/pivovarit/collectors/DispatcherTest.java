@@ -21,6 +21,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -249,6 +250,45 @@ class DispatcherTest {
         await().untilAsserted(() -> assertThat(holder.get().isAlive())
           .as("dispatcher should not wait for a permit that is never released")
           .isFalse());
+    }
+
+    @Test
+    void shouldReleasePermitOnceWhenHandedOffTaskRunsAfterDecoratorFailure() throws Exception {
+        var handedOff = new AtomicReference<Runnable>();
+        var failed = new CountDownLatch(1);
+        var config = ConfigProcessor.process(List.of(
+          new ConfigProcessor.Option.ThreadPool(task -> Thread.ofVirtual().uncaughtExceptionHandler((t, e) -> failed.countDown()).start(task)),
+          new ConfigProcessor.Option.TaskDecorator(task -> () -> {
+              handedOff.set(task);
+              throw new IllegalStateException("boom");
+          })));
+
+        var dispatcher = new Dispatcher<Integer>(config.executor(), 1);
+        dispatcher.start();
+        dispatcher.submit(() -> 1);
+
+        assertThat(failed.await(5, TimeUnit.SECONDS)).isTrue();
+        handedOff.get().run();
+        dispatcher.stop();
+
+        assertThat(extractSemaphore(dispatcher).availablePermits()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldReleasePermitOnceWhenDecoratedTaskThrowsRejectedExecutionExceptionInline() throws Exception {
+        var config = ConfigProcessor.process(List.of(
+          new ConfigProcessor.Option.ThreadPool(Runnable::run),
+          new ConfigProcessor.Option.TaskDecorator(task -> () -> {
+              throw new RejectedExecutionException("boom");
+          })));
+
+        var holder = new AtomicReference<Thread>();
+        var dispatcher = new Dispatcher<Integer>(config.executor(), 1, holder::set);
+        dispatcher.start();
+        dispatcher.submit(() -> 1);
+
+        await().untilAsserted(() -> assertThat(holder.get().isAlive()).isFalse());
+        assertThat(extractSemaphore(dispatcher).availablePermits()).isEqualTo(1);
     }
 
     @Test

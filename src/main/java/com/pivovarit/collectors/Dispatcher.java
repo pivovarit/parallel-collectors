@@ -97,13 +97,11 @@ final class Dispatcher<T> {
                                     abort(e);
                                     return;
                                 }
+                                var dispatchedTask = new DispatchedTask(task);
                                 try {
-                                    retry(() -> executor.execute(new DispatchedTask(task)));
+                                    retry(() -> executor.execute(dispatchedTask));
                                 } catch (RejectedExecutionException e) {
-                                    if (limiter != null) {
-                                        limiter.release();
-                                    }
-
+                                    dispatchedTask.abort(e);
                                     throw e;
                                 }
                             }
@@ -200,19 +198,16 @@ final class Dispatcher<T> {
         }
     }
 
-    private final class DispatchedTask implements AbortableTask {
+    private final class DispatchedTask extends AbortableTask {
 
         private final FutureTask<?> task;
-
-        private volatile boolean started;
 
         private DispatchedTask(FutureTask<?> task) {
             this.task = task;
         }
 
         @Override
-        public void run() {
-            started = true;
+        void onRun() {
             try {
                 task.run();
             } finally {
@@ -226,12 +221,10 @@ final class Dispatcher<T> {
         }
 
         @Override
-        public void abort(Throwable e) {
-            if (!started) {
-                Dispatcher.this.abort(e);
-                if (limiter != null) {
-                    limiter.release();
-                }
+        void onAbort(Throwable e) {
+            Dispatcher.this.abort(e);
+            if (limiter != null) {
+                limiter.release();
             }
         }
     }
