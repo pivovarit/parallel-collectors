@@ -24,6 +24,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collector;
 import java.util.stream.IntStream;
@@ -34,6 +35,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
+import static java.util.stream.Collectors.collectingAndThen;
 import static java.util.stream.Collectors.toList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -90,6 +92,34 @@ class CancellationTest {
                   executor.shutdownNow();
               }
           }));
+    }
+
+    @TestFactory
+    Stream<DynamicTest> shouldInterruptRunningReductionOnCancellation() {
+        return Stream.<Consumer<CompletableFuture<?>>>of(f -> f.cancel(true), f -> f.orTimeout(10, MILLISECONDS))
+          .flatMap(trigger -> Stream.of(1, 4).map(p -> dynamicTest("parallelism(%d)".formatted(p), () -> {
+              try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                  var started = new CountDownLatch(1);
+                  var gate = new CountDownLatch(1);
+                  var interrupted = new AtomicInteger();
+
+                  var result = Stream.of(1, 2)
+                    .collect(ParallelCollectors.parallel(i -> {
+                        try {
+                            gate.await();
+                        } catch (InterruptedException e) {
+                            throw new IllegalStateException(e);
+                        }
+                        return i;
+                    }, c -> c.executor(executor).parallelism(p), collectingAndThen(toList(), r -> sleepUntilInterrupted(started, interrupted, 42))));
+
+                  gate.countDown();
+                  assertThat(started.await(1, SECONDS)).isTrue();
+                  trigger.accept(result);
+
+                  await().atMost(5, SECONDS).untilAsserted(() -> assertThat(interrupted.get()).isEqualTo(1));
+              }
+          })));
     }
 
     private static Stream<CancellableCollector> allCancellableCollectors() {

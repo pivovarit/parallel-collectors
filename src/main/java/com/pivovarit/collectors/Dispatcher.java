@@ -168,14 +168,10 @@ final class Dispatcher<T> {
             throw new IllegalStateException("collector was already used and cannot be reused");
         }
         var future = new InterruptibleCompletableFuture<T>();
-        var task = new FutureTask<>(() -> {
-            try {
-                future.complete(supplier.get());
-            } catch (Throwable e) {
-                abort(e);
-                Thread.interrupted();
-            }
-        }, null);
+        var task = new SettledOutcomeTask<T>(supplier::get, future::complete, e -> {
+            abort(e);
+            Thread.interrupted();
+        });
         future.completedBy(task);
         pendingFutures.add(future);
         future.whenComplete((result, ex) -> pendingFutures.remove(future));

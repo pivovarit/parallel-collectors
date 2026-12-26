@@ -17,6 +17,8 @@ package com.pivovarit.collectors.test;
 
 import java.util.List;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
@@ -77,5 +79,39 @@ class ExceptionHandlingTest {
         assertThat(Thread.interrupted())
           .as("caller-runs executor thread should not be left interrupted")
           .isFalse();
+    }
+
+    @Test
+    void shouldNotRunDependentStagesOnInterruptedThread() throws Exception {
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (int i = 0; i < 1000; i++) {
+                var started = new CountDownLatch(2);
+                var gate = new CountDownLatch(1);
+
+                var interrupted = Stream.of(0, 1)
+                  .collect(parallel(e -> {
+                      started.countDown();
+                      awaitUninterruptibly(gate);
+                      if (e == 0) {
+                          throw new IllegalArgumentException();
+                      }
+                      return e;
+                  }, c -> c.executor(executor).parallelism(2)))
+                  .handle((__, ex) -> Thread.currentThread().isInterrupted());
+
+                started.await();
+                gate.countDown();
+
+                assertThat(interrupted.join())
+                  .as("dependent stage should not observe the collector's internal cancellation")
+                  .isFalse();
+            }
+        }
+    }
+
+    private static void awaitUninterruptibly(CountDownLatch latch) {
+        while (latch.getCount() > 0) {
+            Thread.yield();
+        }
     }
 }
