@@ -20,6 +20,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Spliterator;
+import java.util.concurrent.CancellationException;
+import java.util.function.BiFunction;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -71,10 +74,13 @@ final class BatchingSpliterator<T> implements Spliterator<List<T>> {
         return acc.build();
     }
 
-    static <T, R> Function<List<T>, List<R>> batching(Function<? super T, ? extends R> mapper) {
-        return batch -> {
+    static <T, R> BiFunction<List<T>, BooleanSupplier, List<R>> batching(Function<? super T, ? extends R> mapper) {
+        return (batch, cancelled) -> {
             List<R> list = new ArrayList<>(batch.size());
             for (T t : batch) {
+                if (cancelled.getAsBoolean()) {
+                    throw new CancellationException();
+                }
                 list.add(mapper.apply(t));
             }
             return list;

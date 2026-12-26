@@ -23,7 +23,9 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.BinaryOperator;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collector;
@@ -36,7 +38,7 @@ sealed abstract class AbstractParallelCollector<T, A, R>
   permits AsyncParallelCollector, AsyncParallelStreamingCollector {
 
     protected final Dispatcher<A> dispatcher;
-    protected final Function<? super T, ? extends A> task;
+    protected final BiFunction<? super T, BooleanSupplier, ? extends A> task;
 
     private volatile Cleaner.Cleanable terminationGuard;
 
@@ -44,7 +46,7 @@ sealed abstract class AbstractParallelCollector<T, A, R>
 
     private volatile boolean finished;
 
-    protected AbstractParallelCollector(Function<? super T, ? extends A> task, Dispatcher<A> dispatcher) {
+    protected AbstractParallelCollector(BiFunction<? super T, BooleanSupplier, ? extends A> task, Dispatcher<A> dispatcher) {
         this.task = task;
         this.dispatcher = dispatcher;
     }
@@ -70,7 +72,7 @@ sealed abstract class AbstractParallelCollector<T, A, R>
             if (!dispatcher.wasStarted()) {
                 dispatcher.start();
             }
-            acc.add(dispatcher.submit(() -> task.apply(e)));
+            acc.add(dispatcher.submit(cancelled -> task.apply(e, cancelled)));
         };
     }
 

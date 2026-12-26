@@ -16,6 +16,7 @@
 package com.pivovarit.collectors;
 
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
@@ -55,7 +56,12 @@ record AsyncCollector<T, R, RR>(
             var future = new InterruptibleCompletableFuture<RR>();
             var task = new FutureTask<>(() -> {
                 try {
-                    future.complete(processor.apply(acc.build().map(mapper).toList().stream().map(r -> r)));
+                    future.complete(processor.apply(acc.build().map(e -> {
+                        if (future.isDone()) {
+                            throw new CancellationException();
+                        }
+                        return mapper.apply(e);
+                    }).toList().stream().map(r -> r)));
                 } catch (Throwable e) {
                     future.completeExceptionally(e);
                     Thread.interrupted();

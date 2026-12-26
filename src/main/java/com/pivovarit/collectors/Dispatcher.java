@@ -28,7 +28,9 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static com.pivovarit.collectors.Preconditions.requireValidExecutor;
@@ -151,13 +153,17 @@ final class Dispatcher<T> {
     }
 
     CompletableFuture<T> submit(Supplier<T> supplier) {
+        return submit(__ -> supplier.get());
+    }
+
+    CompletableFuture<T> submit(Function<BooleanSupplier, T> work) {
         if (state.get() == State.SHUTTING_DOWN) {
             throw new IllegalStateException("collector was already used and cannot be reused");
         }
         var future = new InterruptibleCompletableFuture<T>();
         var task = new FutureTask<>(() -> {
             try {
-                future.complete(supplier.get());
+                future.complete(work.apply(future::isDone));
             } catch (Throwable e) {
                 abort(e);
                 Thread.interrupted();

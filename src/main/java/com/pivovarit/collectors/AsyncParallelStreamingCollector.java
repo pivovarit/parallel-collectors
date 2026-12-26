@@ -27,7 +27,9 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.BinaryOperator;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collector;
@@ -49,6 +51,10 @@ final class AsyncParallelStreamingCollector<T, R> extends AbstractParallelCollec
     private final Duration timeout;
 
     AsyncParallelStreamingCollector(Function<? super T, ? extends R> task, Dispatcher<R> dispatcher, boolean ordered, Duration timeout) {
+        this((t, __) -> task.apply(t), dispatcher, ordered, timeout);
+    }
+
+    private AsyncParallelStreamingCollector(BiFunction<? super T, BooleanSupplier, ? extends R> task, Dispatcher<R> dispatcher, boolean ordered, Duration timeout) {
         super(task, dispatcher);
         this.completionStrategy = ordered ? CompletionStrategy.ORDERED : CompletionStrategy.UNORDERED;
         this.timeout = timeout;
