@@ -23,6 +23,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.Collector;
@@ -90,6 +91,85 @@ class CancellationTest {
                   executor.shutdownNow();
               }
           }));
+    }
+
+    @TestFactory
+    Stream<DynamicTest> shouldNotProcessRemainingElementsAfterCancellation() {
+        return Stream.of(
+          collector("parallel() [executor, parallelism(1)]", 1, (f, e) -> ParallelCollectors.parallel(f, c -> c.executor(e).parallelism(1))),
+          collector("parallel() [executor, parallelism, batching]", 2, (f, e) -> ParallelCollectors.parallel(f, c -> c.executor(e).parallelism(2).batching())),
+          collector("parallelBy() [executor, parallelism, batching]", 2, (f, e) -> ParallelCollectors.parallelBy(i -> i, f, c -> c.executor(e).parallelism(2).batching())))
+          .map(c -> dynamicTest(c.name(), () -> {
+              var started = new CountDownLatch(c.minimumInterruptions());
+              var cancelled = new AtomicBoolean();
+              var processed = new AtomicInteger();
+
+              try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                  var result = IntStream.range(0, c.taskCount())
+                    .boxed()
+                    .collect(c.factory().collector(i -> {
+                        started.countDown();
+                        spinUntil(cancelled);
+                        processed.incrementAndGet();
+                        return i;
+                    }, executor));
+
+                  assertThat(started.await(1, SECONDS)).isTrue();
+                  assertThat(result.cancel(true)).isTrue();
+                  cancelled.set(true);
+              }
+
+              assertThat(processed.get())
+                .as("only elements in progress at the time of cancellation should be processed")
+                .isEqualTo(c.minimumInterruptions());
+          }));
+    }
+
+    @TestFactory
+    Stream<DynamicTest> shouldNotProcessRemainingBatchElementsAfterSiblingFailure() {
+        return Stream.of(false, true)
+          .map(ordered -> dynamicTest("parallelToStream() [batching, ordered=%s]".formatted(ordered), () -> {
+              var started = new CountDownLatch(1);
+              var processed = new AtomicInteger();
+
+              try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                  var result = IntStream.range(0, 8)
+                    .boxed()
+                    .collect(ParallelCollectors.parallelToStream((Integer i) -> {
+                        if (i == 0) {
+                            awaitUninterruptibly(started);
+                            throw new IllegalStateException("boom");
+                        }
+                        started.countDown();
+                        while (!Thread.currentThread().isInterrupted()) {
+                            Thread.onSpinWait();
+                        }
+                        processed.incrementAndGet();
+                        return i;
+                    }, c -> {
+                        c.executor(executor).parallelism(2).batching();
+                        if (ordered) {
+                            c.ordered();
+                        }
+                    }));
+
+                  assertThatThrownBy(result::toList).hasCauseInstanceOf(IllegalStateException.class);
+              }
+
+              assertThat(processed.get()).isEqualTo(1);
+          }));
+    }
+
+    private static void spinUntil(AtomicBoolean condition) {
+        while (!condition.get()) {
+            Thread.yield();
+        }
+    }
+
+    private static void awaitUninterruptibly(CountDownLatch latch) {
+        while (latch.getCount() > 0) {
+            Thread.yield();
+        }
     }
 
     private static Stream<CancellableCollector> allCancellableCollectors() {

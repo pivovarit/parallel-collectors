@@ -23,7 +23,9 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.BinaryOperator;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collector;
@@ -41,6 +43,10 @@ final class AsyncParallelCollector<T, R, C> extends AbstractParallelCollector<T,
     private final Function<Stream<R>, C> finalizer;
 
     AsyncParallelCollector(Function<? super T, ? extends R> task, Dispatcher<R> dispatcher, Function<Stream<R>, C> finalizer) {
+        this((t, __) -> task.apply(t), dispatcher, finalizer);
+    }
+
+    private AsyncParallelCollector(BiFunction<? super T, BooleanSupplier, ? extends R> task, Dispatcher<R> dispatcher, Function<Stream<R>, C> finalizer) {
         super(task, dispatcher);
         this.finalizer = finalizer;
     }
