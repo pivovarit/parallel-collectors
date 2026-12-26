@@ -16,6 +16,8 @@
 package com.pivovarit.collectors;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Spliterator;
 import java.util.stream.IntStream;
@@ -144,6 +146,13 @@ class BatchingSpliteratorTest {
         List<List<Integer>> result = partitioned(List.of(1, 2), 5).toList();
 
         assertThat(result).containsExactly(List.of(1), List.of(2));
+    }
+
+    @Test
+    void shouldPartitionNullsToSingletonsWhenSizeLessThanBatches() {
+        List<List<Integer>> result = partitioned(Arrays.asList(1, null), 5).toList();
+
+        assertThat(result).containsExactly(List.of(1), Collections.singletonList(null));
     }
 
     @Test
