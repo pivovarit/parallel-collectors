@@ -22,6 +22,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
@@ -88,6 +89,45 @@ class CancellationTest {
                   await().atMost(5, SECONDS).untilAsserted(() -> assertThat(interrupted.get()).isGreaterThanOrEqualTo(c.minimumInterruptions()));
               } finally {
                   executor.shutdownNow();
+              }
+          }));
+    }
+
+    @TestFactory
+    Stream<DynamicTest> shouldNotLeakInterruptionIntoExecutorThreadOnCancellation() {
+        return Stream.of(1, 2)
+          .map(p -> dynamicTest("parallelism(%d)".formatted(p), () -> {
+              var tasks = new LinkedBlockingQueue<Runnable>();
+              var leaked = new CompletableFuture<Boolean>();
+              var worker = Thread.ofPlatform().daemon().start(() -> {
+                  try {
+                      tasks.take().run();
+                      leaked.complete(Thread.currentThread().isInterrupted());
+                  } catch (Throwable e) {
+                      leaked.completeExceptionally(e);
+                  }
+              });
+
+              try {
+                  var started = new CountDownLatch(1);
+
+                  var result = Stream.of(1)
+                    .collect(ParallelCollectors.parallel(i -> {
+                        started.countDown();
+                        while (!Thread.currentThread().isInterrupted()) {
+                            Thread.onSpinWait();
+                        }
+                        return i;
+                    }, c -> c.executor(tasks::add).parallelism(p)));
+
+                  assertThat(started.await(1, SECONDS)).isTrue();
+                  assertThat(result.cancel(true)).isTrue();
+
+                  assertThat(leaked.get(5, SECONDS))
+                    .as("executor thread should not observe a leaked interrupt flag")
+                    .isFalse();
+              } finally {
+                  worker.interrupt();
               }
           }));
     }
