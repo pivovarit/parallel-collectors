@@ -68,7 +68,15 @@ record AsyncCollector<T, R, RR>(
                 }
             });
             try {
-                executor.execute(task);
+                executor.execute(() -> {
+                    try {
+                        task.run();
+                    } finally {
+                        if (task.isCancelled()) {
+                            Thread.interrupted();
+                        }
+                    }
+                });
             } catch (Exception e) {
                 return CompletableFuture.failedFuture(e);
             }
