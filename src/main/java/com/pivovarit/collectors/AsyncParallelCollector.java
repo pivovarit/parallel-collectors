@@ -21,6 +21,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.function.BiConsumer;
 import java.util.function.BinaryOperator;
@@ -48,13 +49,36 @@ final class AsyncParallelCollector<T, R, C> extends AbstractParallelCollector<T,
     @Override
     public Function<List<CompletableFuture<R>>, CompletableFuture<C>> finalizer() {
         return futures -> {
-            var combined = allOf(futures.toArray(CompletableFuture[]::new))
-              .thenApply(__ -> futures.stream().map(CompletableFuture::join));
+            var result = new InterruptibleCompletableFuture<C>();
+            var reduction = new SettledOutcomeTask<C>(
+              () -> finalizer.apply(futures.stream().map(CompletableFuture::join)),
+              result::complete,
+              e -> result.completeExceptionally(toCompletionException(e)));
+            result.completedBy(reduction);
 
-            var result = combined.thenApply(finalizer);
+            var combined = allOf(futures.toArray(CompletableFuture[]::new));
+            combined.whenComplete((__, ex) -> {
+                if (ex != null) {
+                    result.completeExceptionally(toCompletionException(ex));
+                    return;
+                }
+                reduction.run();
+                if (reduction.isCancelled()) {
+                    Thread.interrupted();
+                }
+            });
+            result.whenComplete((__, ex) -> {
+                if (ex != null) {
+                    reduction.cancel(true);
+                }
+            });
             FutureCollectors.propagateFailureAndCancelOnFailure(futures, combined, result);
             return result;
         };
+    }
+
+    private static CompletionException toCompletionException(Throwable e) {
+        return e instanceof CompletionException ce ? ce : new CompletionException(e);
     }
 
     record BatchingCollector<T, R, C>(Function<? super T, ? extends R> task, Function<Stream<R>, C> finalizer,
